@@ -1,0 +1,92 @@
+"""Tests for configuration loading and validation."""
+
+from __future__ import annotations
+
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from agent.config import AgentConfig, load_config
+
+
+MINIMAL_YAML = textwrap.dedent("""\
+    home_assistant:
+      url: "http://homeassistant.local:8123"
+      token: "test_token_abc123"
+""")
+
+FULL_YAML = textwrap.dedent("""\
+    home_assistant:
+      url: "http://192.168.1.10:8123"
+      token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.test"
+
+    solis:
+      battery_soc_entity: "sensor.solis_SN123_battery_soc"
+      battery_power_entity: "sensor.solis_SN123_battery_power"
+      pv_power_entity: "sensor.solis_SN123_pv_total_power"
+      charge_current_entity: "number.solis_SN123_battery_charge_current_limit"
+      storage_mode_entity: "select.solis_SN123_energy_storage_control_switch"
+      mode_self_use: "Self-Use Mode"
+      mode_force_charge: "Timed Charge"
+      max_charge_current_a: 40.0
+
+    octopus:
+      current_rate_entity: "sensor.octopus_energy_electricity_mpan_serial_current_rate"
+      rates_event_entity: "event.octopus_energy_electricity_mpan_serial_current_day_rates"
+
+    solarman:
+      current_power_entity: "sensor.solarman_pv_power"
+      today_energy_entity: "sensor.solarman_today_energy"
+      forecast_entity: ""
+
+    policy:
+      cheap_rate_threshold_gbp: 0.18
+      min_soc_to_charge_pct: 25.0
+      max_soc_for_charge_pct: 90.0
+      min_solar_reserve_wh: 600.0
+      look_ahead_slots: 4
+      battery_capacity_kwh: 10.0
+
+    poll_interval_minutes: 30
+    log_level: "DEBUG"
+    dry_run: true
+""")
+
+
+def _write_config(tmp_path: Path, content: str) -> Path:
+    p = tmp_path / "config.yaml"
+    p.write_text(content)
+    return p
+
+
+class TestConfigLoading:
+    def test_minimal_yaml_loads_with_defaults(self, tmp_path: Path):
+        p = _write_config(tmp_path, MINIMAL_YAML)
+        cfg = load_config(p)
+        assert isinstance(cfg, AgentConfig)
+        assert cfg.home_assistant.url == "http://homeassistant.local:8123"
+        assert cfg.home_assistant.token == "test_token_abc123"
+        # Defaults
+        assert cfg.policy.cheap_rate_threshold_gbp == 0.20
+        assert cfg.poll_interval_minutes == 30
+        assert cfg.dry_run is False
+
+    def test_full_yaml_parses_correctly(self, tmp_path: Path):
+        p = _write_config(tmp_path, FULL_YAML)
+        cfg = load_config(p)
+        assert cfg.policy.cheap_rate_threshold_gbp == pytest.approx(0.18)
+        assert cfg.policy.battery_capacity_kwh == pytest.approx(10.0)
+        assert cfg.solis.max_charge_current_a == pytest.approx(40.0)
+        assert cfg.dry_run is True
+        assert cfg.log_level == "DEBUG"
+
+    def test_missing_file_raises(self, tmp_path: Path):
+        with pytest.raises(FileNotFoundError):
+            load_config(tmp_path / "nonexistent.yaml")
+
+    def test_negative_threshold_is_valid(self, tmp_path: Path):
+        yaml = MINIMAL_YAML + "\npolicy:\n  cheap_rate_threshold_gbp: -0.05\n"
+        p = _write_config(tmp_path, yaml)
+        cfg = load_config(p)
+        assert cfg.policy.cheap_rate_threshold_gbp == pytest.approx(-0.05)

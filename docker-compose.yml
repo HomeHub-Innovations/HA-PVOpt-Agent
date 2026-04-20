@@ -1,0 +1,13 @@
+services:
+  pvopt-agent:
+    build: .
+    image: zaviiNet/ha-pvopt-agent:latest
+    container_name: ha-pvopt-agent
+    restart: unless-stopped
+    volumes:
+      # Mount your local config directory into the container
+      - ./config:/app/config:ro
+    environment:
+      - PYTHONUNBUFFERED=1
+    # Optional: add a network if HA is running in another Docker network
+    # network_mode: host
