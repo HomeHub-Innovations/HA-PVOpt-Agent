@@ -1,0 +1,116 @@
+# ============================================================
+# HA-PVOpt Agent – Example Configuration
+# Copy this file to config/config.yaml and edit all values.
+# ============================================================
+
+# ---------------------------------------------------------------
+# Home Assistant connection
+# ---------------------------------------------------------------
+home_assistant:
+  # Base URL of your HA instance (no trailing slash)
+  url: "http://192.168.200.176:8123"
+  # Long-lived access token:
+  #   HA → Profile (bottom-left) → Security → Long-Lived Access Tokens
+  token: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJjYmFmNDY1Mjk3YTE0NDg4OGFiYTgzMzc5NjM3MDlkNyIsImlhdCI6MTc3NjY4NjUwNCwiZXhwIjoyMDkyMDQ2NTA0fQ.rRDVkKKdJ6AhuFmwt6PH6XoEnOXZGJbKfWR9QNd2gxU"
+
+# ---------------------------------------------------------------
+# Solis Modbus integration  (github.com/Pho3niX90/solis_modbus)
+#
+# Entity IDs depend on your inverter serial number (v4+).
+# Replace <SERIAL> with your actual serial, e.g. SN123456789.
+# You can find the correct IDs in HA → Developer Tools → States.
+# ---------------------------------------------------------------
+solis:
+  # --- Sensor entities (read-only) ---
+  battery_soc_entity: "sensor.solis_battery_soc"
+  battery_power_entity: "sensor.solis_battery_power"
+  pv_power_entity: "sensor.solis_pv_total_energy_generation"
+
+  # --- Control entities (writable) ---
+  charge_current_entity: "number.solis_grid_time_of_use_charge_battery_current_slot_1"
+  storage_mode_entity: "select.solis_work_mode"
+
+  # Exact option strings as they appear in the select entity.
+  # Check in HA → Developer Tools → States → your select entity → attributes → options.
+  mode_self_use: "Self-Use Mode"
+  mode_force_charge: "Timed Charge"
+
+  # Maximum charge current used when forcing a grid charge (Amperes).
+  # Check your battery/inverter spec – 50 A is a common default for 5 kWh systems.
+  max_charge_current_a: 50.0
+
+# ---------------------------------------------------------------
+# Octopus Energy integration  (github.com/BottlecapDave/HomeAssistant-OctopusEnergy)
+#
+# Replace <MPAN> and <SERIAL> with your electricity meter identifiers.
+# You can find the full entity IDs in HA → Developer Tools → States.
+# ---------------------------------------------------------------
+octopus:
+  # Current Agile rate sensor (state = £/kWh, may be negative)
+  current_rate_entity: "sensor.octopus_energy_electricity_22e5047195_1610019665550_current_rate"
+
+  # Optional – event entity that carries the full day's rate schedule.
+  # When set, the agent can look ahead at upcoming prices.
+  # Leave blank ("") to derive upcoming rates from sensor attributes only.
+  rates_event_entity: "event.octopus_energy_electricity_22e5047195_1610019665550_current_day_rates"
+
+# ---------------------------------------------------------------
+# Solarman integration  (github.com/davidrapan/ha-solarman)
+#
+# Entity names vary by inverter profile.  Check HA Developer Tools.
+# ---------------------------------------------------------------
+solarman:
+  # Current PV output power in Watts
+  current_power_entity: "sensor.solis_pv_power_1"
+
+  # Cumulative energy generated today (kWh)
+  today_energy_entity: "sensor.solis_total_pv_power"
+
+  # Optional – a sensor that holds a generation forecast for the next slot (Wh or kWh).
+  # Leave blank ("") to derive the forecast from the current power reading.
+  forecast_entity: "sensor.solcast_pv_forecast_forecast_next_hour"
+
+# ---------------------------------------------------------------
+# Charging policy – the rules that drive decisions
+# ---------------------------------------------------------------
+policy:
+  # Charge the battery when the unit rate is AT OR BELOW this value (£/kWh).
+  # Examples:
+  #   0.20  → charge whenever price ≤ 20p/kWh
+  #   0.10  → charge whenever price ≤ 10p/kWh
+  #   0.00  → charge only when Octopus is paying you (negative rate)
+  #  -0.05  → charge only when Octopus pays ≥ 5p/kWh
+  cheap_rate_threshold_gbp: 0.20
+
+  # Only force a grid-charge when the battery SoC is below this percentage.
+  # Avoids cycling a battery that is already reasonably full.
+  min_soc_to_charge_pct: 5.0
+
+  # Stop force-charging once the battery reaches this SoC.
+  max_soc_for_charge_pct: 95.0
+
+  # If the solar forecast for the next 30 min exceeds this threshold (Wh)
+  # the agent will prefer self-consumption even on a cheap slot (sun will fill the battery anyway).
+  min_solar_reserve_wh: 500.0
+
+  # How many upcoming tariff slots to check when deciding whether to defer a charge
+  # (a cheaper slot imminent → wait for it).
+  look_ahead_slots: 3
+
+  # Usable battery capacity in kWh – used for charge-time estimates in logs.
+  battery_capacity_kwh: 5.0
+
+# ---------------------------------------------------------------
+# Agent behaviour
+# ---------------------------------------------------------------
+
+# How often (minutes) the agent runs its observe-reason-act cycle.
+# Octopus Agile slots are 30 minutes wide, so 30 is the recommended value.
+poll_interval_minutes: 30
+
+# Python logging level: DEBUG | INFO | WARNING | ERROR
+log_level: "INFO"
+
+# Set to true to log what the agent WOULD do without writing anything to HA.
+# Useful for testing your config before going live.
+dry_run: false

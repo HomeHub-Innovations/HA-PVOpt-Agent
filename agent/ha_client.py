@@ -9,6 +9,7 @@ No persistent WebSocket connection is needed for the polling pattern used here.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Optional
 
@@ -19,6 +20,14 @@ logger = logging.getLogger(__name__)
 _STATES_PATH = "/api/states/{entity_id}"
 _SERVICES_PATH = "/api/services/{domain}/{service}"
 _EVENTS_PATH = "/api/events/{event_type}"
+
+
+class HAClientError(aiohttp.ClientError):
+    """Base error raised for Home Assistant API failures."""
+
+
+class HAEntityValidationError(HAClientError):
+    """Raised when a configured Home Assistant entity is incompatible."""
 
 
 class HAClient:
@@ -52,6 +61,29 @@ class HAClient:
             )
         return self._session
 
+    async def _extract_error_detail(self, resp: aiohttp.ClientResponse) -> str:
+        """Return a readable error payload from a failed HA response."""
+        try:
+            data = await resp.json(content_type=None)
+        except Exception:
+            text = (await resp.text()).strip()
+            return text or "<no response body>"
+
+        if isinstance(data, dict):
+            message = data.get("message") or data.get("error")
+            if message:
+                return str(message)
+
+        if isinstance(data, str):
+            return data
+
+        return json.dumps(data, sort_keys=True)
+
+    @staticmethod
+    def _get_entity_domain(entity_id: str) -> str:
+        """Return the Home Assistant domain part of an entity_id."""
+        return entity_id.split(".", 1)[0] if "." in entity_id else ""
+
     # ------------------------------------------------------------------
     # State reads
     # ------------------------------------------------------------------
@@ -62,8 +94,12 @@ class HAClient:
         session = self._ensure_session()
         async with session.get(url) as resp:
             if resp.status == 404:
-                raise ValueError(f"Entity not found in HA: {entity_id}")
-            resp.raise_for_status()
+                raise HAEntityValidationError(f"Entity not found in HA: {entity_id}")
+            if resp.status >= 400:
+                detail = await self._extract_error_detail(resp)
+                raise HAClientError(
+                    f"Failed to read HA state for {entity_id} (HTTP {resp.status}): {detail}"
+                )
             data: dict[str, Any] = await resp.json()
             logger.debug("State %s → %s", entity_id, data.get("state"))
             return data
@@ -111,7 +147,11 @@ class HAClient:
         session = self._ensure_session()
         payload = service_data or {}
         async with session.post(url, json=payload) as resp:
-            resp.raise_for_status()
+            if resp.status >= 400:
+                detail = await self._extract_error_detail(resp)
+                raise HAClientError(
+                    f"Home Assistant service {domain}.{service} failed (HTTP {resp.status}): {detail}"
+                )
             result: list[dict[str, Any]] = await resp.json()
             logger.debug(
                 "Service call %s.%s data=%s → %d entities affected",
@@ -126,10 +166,41 @@ class HAClient:
     # Convenience helpers
     # ------------------------------------------------------------------
 
+    async def validate_select_entity_option(self, entity_id: str, option: str) -> str:
+        """Validate a select/input_select entity and return its service domain."""
+        domain = self._get_entity_domain(entity_id)
+        if domain not in {"select", "input_select"}:
+            raise HAEntityValidationError(
+                f"{entity_id} is not a select entity. Expected domain 'select' or 'input_select', got '{domain or '<missing>'}'."
+            )
+
+        attrs = await self.get_attributes(entity_id)
+        raw_options = attrs.get("options")
+        if raw_options is None:
+            logger.warning(
+                "Select %s does not expose an 'options' attribute; skipping option pre-validation.",
+                entity_id,
+            )
+            return domain
+
+        if not isinstance(raw_options, list):
+            raise HAEntityValidationError(
+                f"Select {entity_id} has a non-list 'options' attribute: {raw_options!r}"
+            )
+
+        options = [str(item) for item in raw_options]
+        if option not in options:
+            raise HAEntityValidationError(
+                f"Select {entity_id} does not support option {option!r}. Available options: {options}"
+            )
+
+        return domain
+
     async def set_select_option(self, entity_id: str, option: str) -> None:
         """Set a select entity to *option*."""
+        domain = await self.validate_select_entity_option(entity_id, option)
         await self.call_service(
-            "select",
+            domain,
             "select_option",
             {"entity_id": entity_id, "option": option},
         )

@@ -18,3 +18,4 @@ ha_pvopt_agent.egg-info/top_level.txt
 tests/test_config.py
 tests/test_decision.py
 tests/test_octopus.py
+tests/test_solis.py

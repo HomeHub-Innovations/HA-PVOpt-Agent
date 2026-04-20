@@ -369,6 +369,101 @@ pip install pytest pytest-asyncio
 pytest
 ```
 
+## Logic Simulation & Test Cases
+
+The following test cases demonstrate how the DecisionEngine evaluates real-world scenarios based on the defined SKILL.md rules. The agent evaluates priorities top-to-bottom, executing the first matching rule.
+
+Default Assumptions for these tests:
+
+cheap_rate_threshold_gbp: £0.20
+
+max_soc_for_charge_pct: 95.0%
+
+min_solar_reserve_wh: 500.0 Wh
+
+look_ahead_slots: 3
+
+Scenario 1: Deferring to Solar (Priority 4)
+The rate is cheap, but the sun is expected to shine, so we rely on self-consumption to save grid import costs.
+
+# Observation:
+
+Battery SoC: 53%
+
+Current Rate: £0.15
+
+Solar Forecast: 1,313 Wh
+
+Upcoming Tariffs (Next 3): £0.16, £0.17, £0.30
+
+# Evaluation:
+
+Priority 1 (Battery Full): False
+
+Priority 2 (Plunge Rate): False
+
+Priority 3 (Cheaper Slot Imminent): False (Upcoming prices are higher)
+
+Priority 4 (Cheap Rate + High Solar Forecast): True (£0.15 ≤ £0.20 AND 1,313 Wh ≥ 500 Wh)
+
+Result: SELF_CONSUMPTION
+
+Reasoning: Rate is below the cheap threshold, but the solar forecast is high enough that the sun will fill the battery.
+
+Scenario 2: Deferring for Imminent Plunge Pricing (Priority 3)
+The current rate is cheap, but negative pricing is coming up within the look-ahead window. We wait to get paid to charge.
+
+# Observation:
+
+Battery SoC: 53%
+
+Current Rate: £0.15
+
+Solar Forecast: 1,313 Wh
+
+Upcoming Tariffs (Next 3): -£0.16, -£0.17, -£0.30
+
+# Evaluation:
+
+Priority 1 (Battery Full): False
+
+Priority 2 (Plunge Rate): False
+
+Priority 3 (Cheaper Slot Imminent): True (£0.15 ≤ £0.20 AND a cheaper slot exists in the next 3)
+
+Result: SELF_CONSUMPTION (Defer)
+
+Reasoning: The agent defers charging because it recognizes that waiting will yield negative plunge pricing, literally paying you to charge.
+
+Scenario 3: Standard Force Charge (Priority 5)
+The grid is cheap, there's no sun expected, and prices are going up. Time to fill the battery.
+
+# Observation:
+
+Battery SoC: 22%
+
+Current Rate: £0.12
+
+Solar Forecast: 50 Wh
+
+Upcoming Tariffs (Next 3): £0.18, £0.25, £0.32
+
+# Evaluation:
+
+Priority 1 (Battery Full): False
+
+Priority 2 (Plunge Rate): False
+
+Priority 3 (Cheaper Slot Imminent): False (Upcoming prices are higher)
+
+Priority 4 (Cheap Rate + High Solar Forecast): False (50 Wh < 500 Wh)
+
+Priority 5 (Cheap Rate): True (£0.12 ≤ £0.20)
+
+Result: FORCE_CHARGE
+
+Reasoning: Grid rates are low, no cheaper slots are imminent, and there isn't enough solar forecast to rely on. The battery is instructed to charge from the grid.
+
 ---
 
 ## Licence
