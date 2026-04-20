@@ -88,20 +88,58 @@ policy:
 | `0.00` | Charge only when Octopus pays you (negative rate) |
 | `-0.05` | Charge only when Octopus pays at least 5 p/kWh |
 
-### 3. Run (Python)
+### 3. Run with Python (recommended for most users)
 
 ```bash
 pip install .
 pvopt-agent --config config/config.yaml
 ```
 
-### 4. Run (Docker)
+For persistent operation on Linux, see the
+[systemd unit example](SETUP.md#optional-systemd-unit-linux) in `SETUP.md`.
+
+### 4. Run with Docker (recommended when Docker is already available)
 
 ```bash
 docker compose up -d
 ```
 
 The `config/` directory is mounted read-only into the container.
+
+> **Docker is recommended but not required.**  The agent is a plain Python
+> application and runs equally well directly via `pip install .` – no Docker
+> daemon needed.
+
+---
+
+## Environment variable configuration
+
+Every required and frequently-changed config value can be supplied (or
+overridden) via `PVOPT_*` environment variables.  This is particularly useful
+for systemd units, CI pipelines, or any setup where writing a YAML file is
+inconvenient.
+
+| Environment variable | Config key | Notes |
+|---|---|---|
+| `PVOPT_HA_URL` | `home_assistant.url` | Base URL of your HA instance |
+| `PVOPT_HA_TOKEN` | `home_assistant.token` | Long-lived access token |
+| `PVOPT_DRY_RUN` | `dry_run` | `true`/`1`/`yes` → True |
+| `PVOPT_LOG_LEVEL` | `log_level` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `PVOPT_POLL_INTERVAL_MINUTES` | `poll_interval_minutes` | Integer minutes |
+| `PVOPT_CONFIG` | *(config file path)* | Overrides the `--config` default |
+
+Environment variables take **precedence** over values in the YAML file.
+The YAML file is entirely optional when `PVOPT_HA_URL` and `PVOPT_HA_TOKEN`
+are set.
+
+**Minimal env-only example** (no config file required):
+
+```bash
+export PVOPT_HA_URL="http://homeassistant.local:8123"
+export PVOPT_HA_TOKEN="your_token_here"
+export PVOPT_DRY_RUN=true
+pvopt-agent
+```
 
 ---
 

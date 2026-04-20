@@ -90,3 +90,81 @@ class TestConfigLoading:
         p = _write_config(tmp_path, yaml)
         cfg = load_config(p)
         assert cfg.policy.cheap_rate_threshold_gbp == pytest.approx(-0.05)
+
+
+class TestEnvVarConfig:
+    """Tests for PVOPT_* environment variable support (dockerless / env-only setups)."""
+
+    def test_env_vars_supply_required_fields_without_file(self, monkeypatch):
+        """Agent starts with no config file when PVOPT_HA_* vars are set."""
+        monkeypatch.setenv("PVOPT_HA_URL", "http://ha.example.com:8123")
+        monkeypatch.setenv("PVOPT_HA_TOKEN", "env_token_xyz")
+        cfg = load_config(None)
+        assert cfg.home_assistant.url == "http://ha.example.com:8123"
+        assert cfg.home_assistant.token == "env_token_xyz"
+        # Defaults still apply
+        assert cfg.dry_run is False
+        assert cfg.poll_interval_minutes == 30
+
+    def test_env_vars_override_yaml_values(self, tmp_path: Path, monkeypatch):
+        """Environment variables take precedence over the YAML file."""
+        p = _write_config(tmp_path, MINIMAL_YAML)
+        monkeypatch.setenv("PVOPT_HA_URL", "http://override.example.com:8123")
+        monkeypatch.setenv("PVOPT_HA_TOKEN", "override_token")
+        cfg = load_config(p)
+        assert cfg.home_assistant.url == "http://override.example.com:8123"
+        assert cfg.home_assistant.token == "override_token"
+
+    def test_pvopt_dry_run_truthy_values(self, monkeypatch):
+        """PVOPT_DRY_RUN accepts 'true', '1', and 'yes'."""
+        monkeypatch.setenv("PVOPT_HA_URL", "http://ha.local:8123")
+        monkeypatch.setenv("PVOPT_HA_TOKEN", "tok")
+        for truthy in ("true", "True", "TRUE", "1", "yes", "YES"):
+            monkeypatch.setenv("PVOPT_DRY_RUN", truthy)
+            cfg = load_config(None)
+            assert cfg.dry_run is True, f"Expected dry_run=True for PVOPT_DRY_RUN={truthy!r}"
+
+    def test_pvopt_dry_run_falsy_values(self, monkeypatch):
+        """PVOPT_DRY_RUN treats any non-truthy string as False."""
+        monkeypatch.setenv("PVOPT_HA_URL", "http://ha.local:8123")
+        monkeypatch.setenv("PVOPT_HA_TOKEN", "tok")
+        for falsy in ("false", "0", "no", "off", ""):
+            monkeypatch.setenv("PVOPT_DRY_RUN", falsy)
+            cfg = load_config(None)
+            assert cfg.dry_run is False, f"Expected dry_run=False for PVOPT_DRY_RUN={falsy!r}"
+
+    def test_pvopt_log_level_override(self, monkeypatch):
+        monkeypatch.setenv("PVOPT_HA_URL", "http://ha.local:8123")
+        monkeypatch.setenv("PVOPT_HA_TOKEN", "tok")
+        monkeypatch.setenv("PVOPT_LOG_LEVEL", "DEBUG")
+        cfg = load_config(None)
+        assert cfg.log_level == "DEBUG"
+
+    def test_pvopt_poll_interval_override(self, monkeypatch):
+        monkeypatch.setenv("PVOPT_HA_URL", "http://ha.local:8123")
+        monkeypatch.setenv("PVOPT_HA_TOKEN", "tok")
+        monkeypatch.setenv("PVOPT_POLL_INTERVAL_MINUTES", "15")
+        cfg = load_config(None)
+        assert cfg.poll_interval_minutes == 15
+
+    def test_env_partial_override_with_yaml(self, tmp_path: Path, monkeypatch):
+        """Token from env, URL from file – both must be combined correctly."""
+        yaml_content = textwrap.dedent("""\
+            home_assistant:
+              url: "http://yaml.local:8123"
+              token: "yaml_token"
+        """)
+        p = _write_config(tmp_path, yaml_content)
+        monkeypatch.setenv("PVOPT_HA_TOKEN", "env_secret_token")
+        cfg = load_config(p)
+        assert cfg.home_assistant.url == "http://yaml.local:8123"
+        assert cfg.home_assistant.token == "env_secret_token"
+
+    def test_no_file_no_env_raises_validation_error(self, monkeypatch):
+        """Calling load_config(None) without required env vars raises ValidationError."""
+        from pydantic import ValidationError
+        # Ensure the vars are not set
+        monkeypatch.delenv("PVOPT_HA_URL", raising=False)
+        monkeypatch.delenv("PVOPT_HA_TOKEN", raising=False)
+        with pytest.raises(ValidationError):
+            load_config(None)

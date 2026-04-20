@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -170,7 +171,7 @@ def _build_scheduler(agent: PVOptAgent, interval_minutes: int) -> AsyncIOSchedul
 # ---------------------------------------------------------------------------
 
 
-async def run(config_path: str) -> None:
+async def run(config_path: str | None) -> None:
     cfg = load_config(config_path)
 
     logging.basicConfig(
@@ -201,26 +202,59 @@ async def run(config_path: str) -> None:
 
 def cli_entry() -> None:
     parser = argparse.ArgumentParser(
-        description="HA-PVOpt OpenClaw Agent – intelligent battery charge optimisation."
+        description=(
+            "HA-PVOpt OpenClaw Agent – intelligent battery charge optimisation.\n\n"
+            "Configuration can be supplied via a YAML file (--config), via\n"
+            "PVOPT_* environment variables, or a combination of both.  Environment\n"
+            "variables always take precedence over the file.  The minimum required\n"
+            "settings are PVOPT_HA_URL and PVOPT_HA_TOKEN (or their equivalents\n"
+            "inside the YAML file)."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--config",
         "-c",
-        default="config/config.yaml",
-        help="Path to the YAML configuration file (default: config/config.yaml).",
+        default=None,
+        metavar="PATH",
+        help=(
+            "Path to the YAML configuration file.  "
+            "When omitted the PVOPT_CONFIG environment variable is consulted, "
+            "then config/config.yaml is tried as a fallback.  "
+            "If none of these resolve to an existing file the agent starts using "
+            "PVOPT_* environment variables alone."
+        ),
     )
     args = parser.parse_args()
 
-    config_path = Path(args.config)
-    if not config_path.exists():
-        print(
-            f"ERROR: Configuration file '{config_path}' not found.\n"
-            "Copy config/config.example.yaml to config/config.yaml and edit it.",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+    # Resolve config path: CLI arg > PVOPT_CONFIG env var > default file path
+    config_path: Path | None = None
 
-    asyncio.run(run(str(config_path)))
+    if args.config:
+        config_path = Path(args.config)
+        if not config_path.exists():
+            print(
+                f"ERROR: Configuration file '{config_path}' not found.\n"
+                "Copy config/config.example.yaml to config/config.yaml and edit it.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    elif env_config := os.environ.get("PVOPT_CONFIG"):
+        config_path = Path(env_config)
+        if not config_path.exists():
+            print(
+                f"ERROR: Configuration file '{config_path}' (from PVOPT_CONFIG) not found.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    else:
+        # Try the conventional default location for backwards compatibility
+        default_path = Path("config/config.yaml")
+        if default_path.exists():
+            config_path = default_path
+        # else: config_path stays None → rely entirely on PVOPT_* env vars
+
+    asyncio.run(run(str(config_path) if config_path is not None else None))
 
 
 if __name__ == "__main__":
