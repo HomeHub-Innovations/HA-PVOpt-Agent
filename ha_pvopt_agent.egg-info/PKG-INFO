@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: ha-pvopt-agent
+Version: 0.1.0
+Summary: OpenClaw PV Optimisation Agent for Home Assistant – intelligently manages battery charging using Octopus Energy Agile tariffs, Solis Modbus inverter control, and Solarman solar forecasts.
+License: MIT
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: aiohttp>=3.9
+Requires-Dist: pydantic>=2.6
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: apscheduler>=3.10
+Requires-Dist: websockets>=12.0
+Requires-Dist: python-dateutil>=2.9
+Requires-Dist: pytz>=2024.1

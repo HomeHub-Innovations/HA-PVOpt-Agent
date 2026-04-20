@@ -1,0 +1,138 @@
+"""Tests for the decision engine."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from agent.config import ChargingPolicy
+from agent.decision import DecisionEngine
+from agent.models import (
+    BatteryState,
+    ChargeAction,
+    Observation,
+    SolarForecast,
+    TariffSlot,
+)
+
+
+def _policy(**kwargs) -> ChargingPolicy:
+    defaults = dict(
+        cheap_rate_threshold_gbp=0.20,
+        min_soc_to_charge_pct=20.0,
+        max_soc_for_charge_pct=95.0,
+        min_solar_reserve_wh=500.0,
+        look_ahead_slots=3,
+        battery_capacity_kwh=5.0,
+    )
+    defaults.update(kwargs)
+    return ChargingPolicy(**defaults)
+
+
+def _slot(rate: float, offset_min: int = 0) -> TariffSlot:
+    now = datetime.now(tz=timezone.utc)
+    start = now + timedelta(minutes=offset_min)
+    end = start + timedelta(minutes=30)
+    return TariffSlot(start=start, end=end, rate_gbp_per_kwh=rate)
+
+
+def _obs(
+    soc: float = 50.0,
+    rate: float = 0.15,
+    solar_wh: float = 0.0,
+    upcoming: list[TariffSlot] | None = None,
+) -> Observation:
+    return Observation(
+        battery=BatteryState(soc_percent=soc),
+        solar=SolarForecast(forecast_wh_next_30min=solar_wh),
+        current_tariff=_slot(rate),
+        upcoming_tariffs=upcoming or [],
+    )
+
+
+class TestDecisionEngine:
+    def test_battery_full_returns_self_consumption(self):
+        engine = DecisionEngine(_policy())
+        obs = _obs(soc=96.0, rate=0.05)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.SELF_CONSUMPTION
+        assert "max charge level" in decision.reason
+
+    def test_negative_rate_always_charges(self):
+        engine = DecisionEngine(_policy())
+        obs = _obs(soc=50.0, rate=-0.05)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+        assert "grid is paying" in decision.reason
+
+    def test_zero_rate_charges(self):
+        engine = DecisionEngine(_policy())
+        obs = _obs(soc=50.0, rate=0.0)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+
+    def test_cheap_rate_below_threshold_charges(self):
+        engine = DecisionEngine(_policy(cheap_rate_threshold_gbp=0.20))
+        obs = _obs(soc=50.0, rate=0.15)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+
+    def test_expensive_rate_no_charge(self):
+        engine = DecisionEngine(_policy(cheap_rate_threshold_gbp=0.20))
+        obs = _obs(soc=50.0, rate=0.30)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.SELF_CONSUMPTION
+
+    def test_solar_surplus_overrides_cheap_rate(self):
+        engine = DecisionEngine(
+            _policy(cheap_rate_threshold_gbp=0.20, min_solar_reserve_wh=500.0, min_soc_to_charge_pct=20.0)
+        )
+        # cheap rate but plenty of solar and SoC already above minimum
+        obs = _obs(soc=60.0, rate=0.15, solar_wh=800.0)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.SELF_CONSUMPTION
+        assert "solar" in decision.reason.lower()
+
+    def test_solar_surplus_does_not_override_when_soc_low(self):
+        engine = DecisionEngine(
+            _policy(cheap_rate_threshold_gbp=0.20, min_solar_reserve_wh=500.0, min_soc_to_charge_pct=20.0)
+        )
+        # cheap rate, solar looks good, but battery is very low
+        obs = _obs(soc=10.0, rate=0.15, solar_wh=800.0)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+
+    def test_cheaper_slot_imminent_defers(self):
+        engine = DecisionEngine(_policy(cheap_rate_threshold_gbp=0.20, look_ahead_slots=3))
+        upcoming = [_slot(0.05, offset_min=30)]  # cheaper slot in 30 min
+        obs = _obs(soc=50.0, rate=0.15, upcoming=upcoming)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.SELF_CONSUMPTION
+        assert "cheaper slot" in decision.reason.lower() or "deferring" in decision.reason.lower()
+
+    def test_no_tariff_data_returns_self_consumption(self):
+        engine = DecisionEngine(_policy())
+        obs = Observation(
+            battery=BatteryState(soc_percent=50.0),
+            solar=SolarForecast(),
+            current_tariff=None,
+            upcoming_tariffs=[],
+        )
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.SELF_CONSUMPTION
+        assert "no current tariff" in decision.reason.lower()
+
+    def test_threshold_at_exact_boundary_charges(self):
+        engine = DecisionEngine(_policy(cheap_rate_threshold_gbp=0.20))
+        obs = _obs(soc=50.0, rate=0.20)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+
+    def test_decision_carries_metadata(self):
+        engine = DecisionEngine(_policy())
+        obs = _obs(soc=45.0, rate=0.10, solar_wh=100.0)
+        decision = engine.decide(obs)
+        assert decision.battery_soc_pct == pytest.approx(45.0)
+        assert decision.current_rate_gbp == pytest.approx(0.10)
+        assert decision.solar_forecast_wh == pytest.approx(100.0)
