@@ -73,7 +73,14 @@ class SolisTool:
             )
             return
 
-        # Set charge current first so the inverter picks it up when mode changes
+        current_mode = await self._ha.get_state_value(self._cfg.storage_mode_entity)
+        if current_mode == self._cfg.mode_force_charge:
+            logger.info(
+                "Inverter already in force-charge mode – skipping writes."
+            )
+            return
+
+        # Set charge current before switching mode so the inverter picks it up immediately
         await self._ha.set_number_value(
             self._cfg.charge_current_entity, self._cfg.max_charge_current_a
         )
@@ -93,6 +100,13 @@ class SolisTool:
                 "[DRY RUN] Would set %s → '%s'",
                 self._cfg.storage_mode_entity,
                 self._cfg.mode_self_use,
+            )
+            return
+
+        current_mode = await self._ha.get_state_value(self._cfg.storage_mode_entity)
+        if current_mode == self._cfg.mode_self_use:
+            logger.info(
+                "Inverter already in self-consumption mode – skipping mode write."
             )
             return
 
