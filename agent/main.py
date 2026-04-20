@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+import aiohttp
 
 from agent.config import AgentConfig, load_config
 from agent.decision import DecisionEngine
@@ -142,10 +143,17 @@ class PVOptAgent:
 
     async def _act(self, solis: SolisTool, decision: Decision) -> None:
         """Apply the decision to the inverter."""
-        if decision.action == ChargeAction.FORCE_CHARGE:
-            await solis.set_force_charge()
-        else:
-            await solis.set_self_consumption()
+        try:
+            if decision.action == ChargeAction.FORCE_CHARGE:
+                await solis.set_force_charge()
+            else:
+                await solis.set_self_consumption()
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            logger.error(
+                "Failed to apply action %s to inverter: %s",
+                decision.action.value,
+                exc,
+            )
 
 
 # ---------------------------------------------------------------------------
