@@ -112,6 +112,176 @@ The `config/` directory is mounted read-only into the container.
 
 ---
 
+## Complete setup
+
+> For an unattended/automated installation, see the fully explicit
+> [SETUP.md](SETUP.md).  The steps below cover everything needed for a manual
+> installation from scratch.
+
+### Prerequisites
+
+Before starting, confirm the following are available:
+
+- A running **Home Assistant** instance (OS, Supervised, Container, or Core)
+  reachable over HTTP/HTTPS.
+- A **Solis** solar inverter with the
+  [solis_modbus](https://github.com/Pho3niX90/solis_modbus) HACS integration
+  installed and configured.
+- An **Octopus Energy** electricity account on the Agile tariff, with the
+  [HomeAssistant-OctopusEnergy](https://github.com/BottlecapDave/HomeAssistant-OctopusEnergy)
+  HACS integration installed.
+- The [ha-solarman](https://github.com/davidrapan/ha-solarman) HACS
+  integration installed.
+- A **Home Assistant long-lived access token**
+  (HA → Profile → Security → Long-Lived Access Tokens).
+- **Python ≥ 3.11** — Docker is optional but recommended when already
+  available.
+
+### Step 1 – Discover your Home Assistant entity IDs
+
+Open **HA → Developer Tools → States** and note the exact entity IDs for the
+following groups.
+
+#### Solis Modbus entities
+
+| Config key | Entity ID pattern | Example |
+|---|---|---|
+| `battery_soc_entity` | `sensor.solis_<SERIAL>_battery_soc` | `sensor.solis_SN123_battery_soc` |
+| `battery_power_entity` | `sensor.solis_<SERIAL>_battery_power` | `sensor.solis_SN123_battery_power` |
+| `pv_power_entity` | `sensor.solis_<SERIAL>_pv_total_power` | `sensor.solis_SN123_pv_total_power` |
+| `charge_current_entity` | `number.solis_<SERIAL>_battery_charge_current_limit` | `number.solis_SN123_battery_charge_current_limit` |
+| `storage_mode_entity` | `select.solis_<SERIAL>_energy_storage_control_switch` | `select.solis_SN123_energy_storage_control_switch` |
+
+Also check the **options** attribute on the `storage_mode_entity` select to
+confirm the exact strings for `mode_self_use` (typically `"Self-Use Mode"`)
+and `mode_force_charge` (typically `"Timed Charge"`).
+
+#### Octopus Energy entities
+
+| Config key | Entity ID pattern |
+|---|---|
+| `current_rate_entity` | `sensor.octopus_energy_electricity_<MPAN>_<METER_SERIAL>_current_rate` |
+| `rates_event_entity` *(optional)* | `event.octopus_energy_electricity_<MPAN>_<METER_SERIAL>_current_day_rates` |
+
+Leave `rates_event_entity` as `""` if the event entity is not present; the
+agent falls back to the rate-sensor attributes.
+
+#### Solarman entities
+
+| Config key | Typical entity ID |
+|---|---|
+| `current_power_entity` | `sensor.solarman_pv_power` |
+| `today_energy_entity` | `sensor.solarman_today_energy` |
+| `forecast_entity` *(optional)* | Leave as `""` unless a forecast sensor exists |
+
+### Step 2 – Clone the repository
+
+```bash
+git clone https://github.com/ZaviiNet/HA-PVOpt-Agent.git
+cd HA-PVOpt-Agent
+```
+
+### Step 3 – Create and edit the configuration file
+
+```bash
+cp config/config.example.yaml config/config.yaml
+```
+
+Edit `config/config.yaml`, replacing every `<placeholder>` with the real
+values gathered in Step 1.  The mandatory fields are:
+
+```yaml
+home_assistant:
+  url: "http://<HA_HOST>:8123"        # no trailing slash; use https if applicable
+  token: "<HA_LONG_LIVED_TOKEN>"
+
+solis:
+  battery_soc_entity:    "sensor.solis_<SERIAL>_battery_soc"
+  battery_power_entity:  "sensor.solis_<SERIAL>_battery_power"
+  pv_power_entity:       "sensor.solis_<SERIAL>_pv_total_power"
+  charge_current_entity: "number.solis_<SERIAL>_battery_charge_current_limit"
+  storage_mode_entity:   "select.solis_<SERIAL>_energy_storage_control_switch"
+
+octopus:
+  current_rate_entity: "sensor.octopus_energy_electricity_<MPAN>_<METER_SERIAL>_current_rate"
+
+solarman:
+  current_power_entity: "sensor.solarman_pv_power"
+  today_energy_entity:  "sensor.solarman_today_energy"
+```
+
+All other fields are optional with safe defaults.  See
+[`config/config.example.yaml`](config/config.example.yaml) for the full
+annotated reference.
+
+**Recommended: enable dry-run for first boot**
+
+Add `dry_run: true` to `config/config.yaml` before running for the first
+time.  The agent will log what it *would* do without writing anything to Home
+Assistant.  Remove or set to `false` once you are satisfied.
+
+### Step 4a – Install and run with Python
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install .
+pvopt-agent --config config/config.yaml
+```
+
+The agent logs to stdout.  For persistent background operation, create a
+systemd unit — see [SETUP.md](SETUP.md#optional-systemd-unit-linux) for a
+ready-to-use unit file.
+
+### Step 4b – Install and run with Docker Compose
+
+```bash
+docker compose up -d
+docker compose logs -f
+```
+
+The `config/` directory is mounted read-only into the container.  Docker
+Compose restarts the container automatically on failure.
+
+### Step 5 – Verify the agent is working
+
+Look for lines like the following in the logs to confirm a successful cycle:
+
+```
+PVOpt Agent started. Poll interval: 30 min.
+PVOpt Agent cycle starting at <UTC timestamp>
+[Observation] battery_soc=<N>%, current_rate=<N> £/kWh, solar_forecast=<N> Wh
+Cycle complete. Action: <FORCE_CHARGE|SELF_CONSUMPTION> | <reason>
+```
+
+In dry-run mode any inverter action will appear as:
+
+```
+[DRY RUN] Would set select.solis_<SERIAL>_energy_storage_control_switch → 'Timed Charge'
+```
+
+### Step 6 – Go live
+
+Once the dry-run output looks correct:
+
+1. Set `dry_run: false` in `config/config.yaml` (or `PVOPT_DRY_RUN=false`).
+2. Restart the agent:
+   - **Python/systemd**: `systemctl restart ha-pvopt-agent`
+   - **Docker**: `docker compose restart`
+
+### Troubleshooting
+
+| Symptom | Likely cause | Resolution |
+|---|---|---|
+| `Configuration file not found` | Missing `config/config.yaml` | Run Step 3 or set `PVOPT_HA_URL` / `PVOPT_HA_TOKEN` |
+| `Failed to read battery state` | Wrong entity ID | Check entity IDs in HA Developer Tools → States |
+| `Failed to read current rate` | Wrong entity ID or Octopus integration not configured | Verify `current_rate_entity` |
+| Agent starts but takes no action | `dry_run: true` | Set `dry_run: false` and restart |
+| `Select option not found` | Mode strings don't match HA | Check `options` attribute of the select entity |
+| High CPU / never sleeps | `poll_interval_minutes` too low | Increase to `30` (recommended) |
+
+---
+
 ## Environment variable configuration
 
 Every required and frequently-changed config value can be supplied (or
