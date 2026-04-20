@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -185,14 +186,91 @@ class AgentConfig(BaseModel):
 # Loader
 # ---------------------------------------------------------------------------
 
+#: Environment variables recognised as config overrides (``PVOPT_`` prefix).
+#:
+#: Top-level keys
+#:   PVOPT_DRY_RUN                – "true"/"1"/"yes" → True, anything else → False
+#:   PVOPT_LOG_LEVEL              – e.g. "DEBUG", "WARNING"
+#:   PVOPT_POLL_INTERVAL_MINUTES  – integer minutes between cycles
+#:
+#: Home Assistant connection (nested under ``home_assistant:``)
+#:   PVOPT_HA_URL    – base URL, e.g. "http://homeassistant.local:8123"
+#:   PVOPT_HA_TOKEN  – long-lived access token
+_ENV_OVERRIDES: tuple[tuple[str, ...], ...] = (
+    # (env var name,  raw-dict path as sequence of keys,  type)
+    ("PVOPT_HA_URL",                  ("home_assistant", "url"),               "str"),
+    ("PVOPT_HA_TOKEN",                ("home_assistant", "token"),             "str"),
+    ("PVOPT_DRY_RUN",                 ("dry_run",),                            "bool"),
+    ("PVOPT_LOG_LEVEL",               ("log_level",),                          "str"),
+    ("PVOPT_POLL_INTERVAL_MINUTES",   ("poll_interval_minutes",),              "int"),
+)
 
-def load_config(path: str | Path) -> AgentConfig:
-    """Load and validate configuration from a YAML file."""
-    config_path = Path(path)
-    if not config_path.exists():
-        raise FileNotFoundError(f"Configuration file not found: {config_path}")
 
-    raw = yaml.safe_load(config_path.read_text())
+def _apply_env_overrides(raw: dict) -> dict:
+    """Apply ``PVOPT_*`` environment variable overrides to *raw* config dict.
+
+    Values are coerced to the correct Python type before being inserted so
+    that Pydantic validation receives the expected types.
+
+    The function mutates and returns *raw* in-place for convenience.
+    """
+    for env_name, key_path, kind in _ENV_OVERRIDES:
+        value = os.environ.get(env_name)
+        # Treat unset and empty-string variables as equivalent to "not provided"
+        if not value:
+            continue
+
+        # Coerce to the target type
+        if kind == "bool":
+            coerced: object = value.lower() in ("1", "true", "yes")
+        elif kind == "int":
+            coerced = int(value)
+        else:
+            coerced = value
+
+        # Walk / create nested dict keys
+        node = raw
+        for key in key_path[:-1]:
+            node = node.setdefault(key, {})
+        node[key_path[-1]] = coerced
+        logger.debug("Config override from env: %s → %r", env_name, coerced)
+
+    return raw
+
+
+def load_config(path: str | Path | None = None) -> AgentConfig:
+    """Load and validate agent configuration.
+
+    Configuration is resolved from two optional sources, with environment
+    variables taking precedence over the YAML file:
+
+    1. **YAML file** – loaded from *path* when supplied.  If *path* is
+       ``None`` the file is skipped and all settings must be provided via
+       environment variables.
+    2. **``PVOPT_*`` environment variables** – applied as overrides after the
+       file is parsed (see :data:`_ENV_OVERRIDES` for the full list).
+
+    At minimum ``home_assistant.url`` and ``home_assistant.token`` must be
+    resolvable from one of the two sources; all other fields have safe
+    defaults.
+
+    Raises
+    ------
+    FileNotFoundError
+        When *path* is given but the file does not exist.
+    pydantic.ValidationError
+        When the merged configuration fails validation.
+    """
+    if path is not None:
+        config_path = Path(path)
+        if not config_path.exists():
+            raise FileNotFoundError(f"Configuration file not found: {config_path}")
+        raw: dict = yaml.safe_load(config_path.read_text()) or {}
+        logger.info("Configuration loaded from %s", config_path)
+    else:
+        raw = {}
+        logger.info("No configuration file specified; using environment variables only.")
+
+    raw = _apply_env_overrides(raw)
     cfg = AgentConfig.model_validate(raw)
-    logger.info("Configuration loaded from %s", config_path)
     return cfg

@@ -15,7 +15,7 @@ Before starting, confirm the following are available:
 - [ ] An **Octopus Energy** electricity account on the Agile tariff, with the [HomeAssistant-OctopusEnergy](https://github.com/BottlecapDave/HomeAssistant-OctopusEnergy) HACS integration installed
 - [ ] A solar inverter with the [ha-solarman](https://github.com/davidrapan/ha-solarman) HACS integration installed
 - [ ] A **Home Assistant long-lived access token** (HA → Profile → Security → Long-Lived Access Tokens)
-- [ ] One of: **Python ≥ 3.11** or **Docker + Docker Compose**
+- [ ] **Python ≥ 3.11** (always required) — Docker is optional but recommended when already available
 
 ---
 
@@ -102,6 +102,18 @@ solarman:
 All other fields are optional and have safe defaults. See `config/config.example.yaml` for the
 full annotated reference, or `SKILL.md` for a table of all policy options.
 
+> **Alternative – config file not required.**  If you prefer not to write a
+> YAML file (e.g. in a CI/CD pipeline or systemd unit), you can supply
+> the two mandatory values via environment variables instead:
+>
+> ```bash
+> export PVOPT_HA_URL="http://<HA_HOST>:8123"
+> export PVOPT_HA_TOKEN="<HA_LONG_LIVED_TOKEN>"
+> ```
+>
+> See [Environment variable reference](#environment-variable-reference) below
+> for the full list of supported `PVOPT_*` variables.
+
 ### Recommended: enable dry-run for first boot
 
 Add the following to `config/config.yaml` before running for the first time:
@@ -117,11 +129,20 @@ Remove or set to `false` once you are satisfied with the decisions.
 
 ## Step 4a – Install and run with Python
 
-```bash
-# Install the package and its dependencies
-pip install .
+> Docker is **not** required.  The agent is a plain Python application and
+> runs on any system with Python ≥ 3.11.
 
-# Run the agent
+### Install into a virtual environment (recommended)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate        # On Windows: .venv\Scripts\activate
+pip install .
+```
+
+### Run the agent
+
+```bash
 pvopt-agent --config config/config.yaml
 ```
 
@@ -130,7 +151,9 @@ systemd unit example below.
 
 ### Optional: systemd unit (Linux)
 
-Create `/etc/systemd/system/ha-pvopt-agent.service`:
+Create `/etc/systemd/system/ha-pvopt-agent.service`, replacing
+`/opt/HA-PVOpt-Agent` with the actual clone path and `/opt/HA-PVOpt-Agent/.venv`
+with the path to your virtual environment:
 
 ```ini
 [Unit]
@@ -141,8 +164,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=<YOUR_USER>
-WorkingDirectory=/path/to/HA-PVOpt-Agent
-ExecStart=/usr/bin/pvopt-agent --config config/config.yaml
+WorkingDirectory=/opt/HA-PVOpt-Agent
+ExecStart=/opt/HA-PVOpt-Agent/.venv/bin/pvopt-agent --config /opt/HA-PVOpt-Agent/config/config.yaml
 Restart=on-failure
 RestartSec=30
 
@@ -157,9 +180,51 @@ systemctl daemon-reload
 systemctl enable --now ha-pvopt-agent
 ```
 
+To verify it is running and view logs:
+
+```bash
+systemctl status ha-pvopt-agent
+journalctl -u ha-pvopt-agent -f
+```
+
+### Optional: systemd unit using environment variables (no config file)
+
+If you prefer to keep your HA token out of a file, you can pass it via
+`EnvironmentFile` or inline `Environment=` directives:
+
+```ini
+[Unit]
+Description=HA-PVOpt Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=<YOUR_USER>
+WorkingDirectory=/opt/HA-PVOpt-Agent
+EnvironmentFile=/etc/ha-pvopt-agent.env
+ExecStart=/opt/HA-PVOpt-Agent/.venv/bin/pvopt-agent
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Create `/etc/ha-pvopt-agent.env` (chmod 600, owned by root or your service user):
+
+```
+PVOPT_HA_URL=http://homeassistant.local:8123
+PVOPT_HA_TOKEN=your_long_lived_token_here
+PVOPT_LOG_LEVEL=INFO
+```
+
 ---
 
 ## Step 4b – Install and run with Docker Compose
+
+> Docker is **recommended** when you already have a Docker daemon available,
+> but it is entirely optional – see Step 4a for the Python-only path.
 
 ```bash
 # Build and start in detached mode
@@ -174,6 +239,23 @@ To view logs:
 ```bash
 docker compose logs -f
 ```
+
+---
+
+## Environment variable reference
+
+All `PVOPT_*` environment variables override the corresponding YAML values.
+The YAML config file is entirely **optional** when at minimum `PVOPT_HA_URL`
+and `PVOPT_HA_TOKEN` are set.
+
+| Variable | YAML key | Description |
+|---|---|---|
+| `PVOPT_HA_URL` | `home_assistant.url` | Base URL of your HA instance |
+| `PVOPT_HA_TOKEN` | `home_assistant.token` | Long-lived access token |
+| `PVOPT_DRY_RUN` | `dry_run` | `true`/`1`/`yes` → dry-run mode |
+| `PVOPT_LOG_LEVEL` | `log_level` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `PVOPT_POLL_INTERVAL_MINUTES` | `poll_interval_minutes` | Integer minutes between cycles |
+| `PVOPT_CONFIG` | *(config file path)* | Absolute path to the YAML config file |
 
 ---
 
@@ -200,7 +282,7 @@ In dry-run mode, any inverter actions will appear as:
 
 Once the dry-run output looks correct:
 
-1. Set `dry_run: false` in `config/config.yaml`
+1. Set `dry_run: false` in `config/config.yaml` (or `PVOPT_DRY_RUN=false`)
 2. Restart the agent:
    - **Python/systemd**: `systemctl restart ha-pvopt-agent`
    - **Docker**: `docker compose restart`
@@ -211,10 +293,10 @@ Once the dry-run output looks correct:
 
 | Symptom | Likely cause | Resolution |
 |---|---|---|
-| `Configuration file not found` | Missing `config/config.yaml` | Run Step 3 |
+| `Configuration file not found` | Missing `config/config.yaml` | Run Step 3 or set `PVOPT_HA_URL` / `PVOPT_HA_TOKEN` |
 | `Failed to read battery state` | Wrong entity ID | Check entity IDs in HA Developer Tools → States |
 | `Failed to read current rate` | Wrong entity ID or Octopus integration not configured | Verify `current_rate_entity` |
-| Agent starts but takes no action | `dry_run: true` | Set `dry_run: false` and restart |
+| Agent starts but takes no action | `dry_run: true` | Set `dry_run: false` (or `PVOPT_DRY_RUN=false`) and restart |
 | `Select option not found` | `mode_self_use` or `mode_force_charge` strings don't match HA | Check the `options` attribute of the select entity |
 | High CPU / never sleeps | `poll_interval_minutes` set too low | Increase to `30` (recommended) |
 
@@ -235,3 +317,4 @@ All tests should pass before deploying a modified version of the agent.
 
 See [`config/config.example.yaml`](config/config.example.yaml) for the fully annotated reference.
 See [`SKILL.md`](SKILL.md) for a complete description of every input, output, and decision rule.
+
