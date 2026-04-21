@@ -82,9 +82,10 @@ class PVOptAgent:
         rate_task = asyncio.create_task(octopus.get_current_rate())
         slots_task = asyncio.create_task(octopus.get_upcoming_slots(self._cfg.policy.look_ahead_slots + 1))
         solar_task = asyncio.create_task(solarman.read_forecast())
+        load_task = asyncio.create_task(solis.read_household_load_w())
 
-        battery, current_rate, upcoming_slots, solar = await asyncio.gather(
-            battery_task, rate_task, slots_task, solar_task, return_exceptions=True
+        battery, current_rate, upcoming_slots, solar, household_load = await asyncio.gather(
+            battery_task, rate_task, slots_task, solar_task, load_task, return_exceptions=True
         )
 
         # Handle individual failures gracefully
@@ -97,6 +98,10 @@ class PVOptAgent:
             logger.error("Failed to read solar forecast: %s", solar)
             from agent.models import SolarForecast
             solar = SolarForecast()
+
+        if isinstance(household_load, Exception):
+            logger.error("Failed to read household load: %s", household_load)
+            household_load = 0.0  # type: ignore[assignment]
 
         if isinstance(current_rate, Exception):
             logger.error("Failed to read current rate: %s", current_rate)
@@ -135,6 +140,7 @@ class PVOptAgent:
             solar=solar,  # type: ignore[arg-type]
             current_tariff=current_tariff,
             upcoming_tariffs=upcoming_slots if isinstance(upcoming_slots, list) else [],  # type: ignore[arg-type]
+            household_load_w=household_load if isinstance(household_load, float) else 0.0,
         )
 
     def _reason(self, obs: Observation) -> Decision:

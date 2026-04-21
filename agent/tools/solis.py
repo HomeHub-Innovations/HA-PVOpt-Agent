@@ -58,6 +58,19 @@ class SolisTool:
         logger.info("Solis PV power: %.0f W", power)
         return power
 
+    async def read_household_load_w(self) -> float:
+        """Return the current household load power in watts.
+
+        Returns 0.0 if no entity is configured.
+        """
+        if not self._cfg.household_load_entity:
+            return 0.0
+        power = await self._ha.get_numeric_state(
+            self._cfg.household_load_entity, default=0.0
+        )
+        logger.info("Household load: %.0f W", power)
+        return power
+
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------

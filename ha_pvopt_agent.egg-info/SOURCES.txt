@@ -20,4 +20,5 @@ tests/test_decision.py
 tests/test_ha_client.py
 tests/test_main_scheduler.py
 tests/test_octopus.py
+tests/test_solarman.py
 tests/test_solis.py

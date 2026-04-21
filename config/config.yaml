@@ -41,6 +41,11 @@ solis:
   # Check your battery/inverter spec – 50 A is a common default for 5 kWh systems.
   max_charge_current_a: 100
 
+  # Sensor reporting current household load power in Watts.
+  # Used by the agent to estimate net battery drain (load minus solar) and trigger
+  # load-aware force charges when the battery is at risk of depletion.
+  household_load_entity: "sensor.solis_household_load_power"
+
 # ---------------------------------------------------------------
 # Octopus Energy integration  (github.com/BottlecapDave/HomeAssistant-OctopusEnergy)
 #
@@ -114,6 +119,17 @@ policy:
 
   # Usable battery capacity in kWh – used for charge-time estimates in logs.
   battery_capacity_kwh: 16076.0
+
+  # Minimum hours of battery reserve to maintain when household load is high.
+  # If the battery (accounting for live solar generation) will be exhausted within
+  # this many hours, the agent will force a grid charge even at moderately expensive
+  # rates (up to load_aware_charge_threshold_gbp).
+  min_battery_hours_reserve: 2.0
+
+  # Maximum rate (£/kWh) at which the agent will charge for load-aware reasons.
+  # Set this above cheap_rate_threshold_gbp to allow charging at moderately expensive
+  # slots when the battery is at risk of depletion from high household load.
+  load_aware_charge_threshold_gbp: 0.35
 
 # ---------------------------------------------------------------
 # Agent behaviour

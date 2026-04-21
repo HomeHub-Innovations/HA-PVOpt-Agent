@@ -58,6 +58,7 @@ class Observation:
     solar: SolarForecast = field(default_factory=SolarForecast)
     current_tariff: Optional[TariffSlot] = None
     upcoming_tariffs: list[TariffSlot] = field(default_factory=list)
+    household_load_w: float = 0.0  # Current household load power in Watts
 
 
 @dataclass
