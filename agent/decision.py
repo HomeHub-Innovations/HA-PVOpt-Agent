@@ -8,10 +8,11 @@ Decision hierarchy
 ------------------
 1. **Battery already full** → self-consumption (nothing to do).
 2. **Negative / zero rate (grid pays you)** → force charge unconditionally.
-3. **Rate ≤ cheap threshold** AND battery not full → force charge.
-4. **Solar surplus covers 30-min need** even on an expensive slot → self-consumption.
-5. **Cheaper slot imminent** within look-ahead window → defer (self-consumption).
-6. **Default** → self-consumption.
+3. **Very cheap rate + charger stronger than expected solar** → force charge.
+4. **Rate ≤ cheap threshold** AND battery not full → force charge.
+5. **Solar surplus covers 30-min need** even on an expensive slot → self-consumption.
+6. **Cheaper slot imminent** within look-ahead window → defer (self-consumption).
+7. **Default** → self-consumption.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ class DecisionEngine:
 
         soc = battery.soc_percent
         current_rate = current.rate_gbp_per_kwh if current else None
+        expected_solar_power_w = max(solar.expected_pv_power_w, solar.current_pv_power_w)
 
         # ----------------------------------------------------------------
         # 1. Battery already at or above max charge level
@@ -83,7 +85,27 @@ class DecisionEngine:
             )
 
         # ----------------------------------------------------------------
-        # 4. Rate is cheap and battery has room
+        # 4. Very cheap override: charger stronger than expected solar
+        # ----------------------------------------------------------------
+        if (
+            current_rate < p.cheap_force_charge_threshold_gbp
+            and p.max_charge_power_w > expected_solar_power_w
+        ):
+            return Decision(
+                action=ChargeAction.FORCE_CHARGE,
+                reason=(
+                    f"Rate £{current_rate:.4f}/kWh is below the very-cheap override "
+                    f"threshold (£{p.cheap_force_charge_threshold_gbp:.4f}/kWh) and "
+                    f"charger power ({p.max_charge_power_w:.0f} W) exceeds expected solar "
+                    f"({expected_solar_power_w:.0f} W). Forcing battery charge."
+                ),
+                current_rate_gbp=current_rate,
+                battery_soc_pct=soc,
+                solar_forecast_wh=solar.forecast_wh_next_30min,
+            )
+
+        # ----------------------------------------------------------------
+        # 5. Rate is cheap and battery has room
         # ----------------------------------------------------------------
         if current_rate <= p.cheap_rate_threshold_gbp:
             # Check if a cheaper slot is imminent – if so, defer
@@ -134,7 +156,7 @@ class DecisionEngine:
             )
 
         # ----------------------------------------------------------------
-        # 5. Rate is expensive – self-consumption
+        # 6. Rate is expensive – self-consumption
         # ----------------------------------------------------------------
         return Decision(
             action=ChargeAction.SELF_CONSUMPTION,

@@ -206,6 +206,26 @@ class HAClient:
         )
         logger.info("Select %s → %s", entity_id, option)
 
+    async def validate_switch_entity(self, entity_id: str) -> None:
+        """Validate that *entity_id* belongs to the switch domain."""
+        domain = self._get_entity_domain(entity_id)
+        if domain != "switch":
+            raise HAEntityValidationError(
+                f"{entity_id} is not a switch entity. Expected domain 'switch', got '{domain or '<missing>'}'."
+            )
+
+    async def turn_on_switch(self, entity_id: str) -> None:
+        """Turn on a Home Assistant switch entity."""
+        await self.validate_switch_entity(entity_id)
+        await self.call_service("switch", "turn_on", {"entity_id": entity_id})
+        logger.info("Switch %s → on", entity_id)
+
+    async def turn_off_switch(self, entity_id: str) -> None:
+        """Turn off a Home Assistant switch entity."""
+        await self.validate_switch_entity(entity_id)
+        await self.call_service("switch", "turn_off", {"entity_id": entity_id})
+        logger.info("Switch %s → off", entity_id)
+
     async def set_number_value(self, entity_id: str, value: float) -> None:
         """Set a number entity to *value*."""
         await self.call_service(

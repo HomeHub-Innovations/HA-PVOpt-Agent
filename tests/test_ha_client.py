@@ -126,3 +126,22 @@ class TestHAClient(IsolatedAsyncioTestCase):
                 {"entity_id": "select.solis_work_mode", "option": "Self-Use Mode"},
             )
 
+    async def test_turn_on_switch_calls_switch_turn_on_service(self):
+        client = HAClient("http://ha.local:8123", "token")
+        session = _FakeSession(post_responses=[_FakeResponse(200, json_data=[])])
+        client._session = session  # type: ignore[assignment]
+
+        await client.turn_on_switch("switch.solis_grid_time_of_use_charging_period_1")
+
+        self.assertEqual(
+            session.post_calls,
+            [
+                (
+                    "http://ha.local:8123/api/services/switch/turn_on",
+                    {
+                        "entity_id": "switch.solis_grid_time_of_use_charging_period_1"
+                    },
+                )
+            ],
+        )
+

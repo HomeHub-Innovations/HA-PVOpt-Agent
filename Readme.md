@@ -64,6 +64,7 @@ solis:
   pv_power_entity:       "sensor.solis_<SERIAL>_pv_total_power"
   charge_current_entity: "number.solis_<SERIAL>_battery_charge_current_limit"
   storage_mode_entity:   "select.solis_<SERIAL>_energy_storage_control_switch"
+  force_charge_switch_entity: ""   # optional; set if your setup uses a switch to enable TOU charge
 
 octopus:
   current_rate_entity: "sensor.octopus_energy_electricity_<MPAN>_<SERIAL>_current_rate"
@@ -151,6 +152,7 @@ following groups.
 | `pv_power_entity` | `sensor.solis_<SERIAL>_pv_total_power` | `sensor.solis_SN123_pv_total_power` |
 | `charge_current_entity` | `number.solis_<SERIAL>_battery_charge_current_limit` | `number.solis_SN123_battery_charge_current_limit` |
 | `storage_mode_entity` | `select.solis_<SERIAL>_energy_storage_control_switch` | `select.solis_SN123_energy_storage_control_switch` |
+| `force_charge_switch_entity` *(optional)* | `switch.solis_<SERIAL>_grid_time_of_use_charging_period_1` | `switch.solis_SN123_grid_time_of_use_charging_period_1` |
 
 Also check the **options** attribute on the `storage_mode_entity` select to
 confirm the exact strings for `mode_self_use` (typically `"Self-Use Mode"`)

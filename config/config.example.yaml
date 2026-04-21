@@ -29,10 +29,15 @@ solis:
   # --- Control entities (writable) ---
   charge_current_entity: "number.solis_<SERIAL>_battery_charge_current_limit"
   storage_mode_entity: "select.solis_<SERIAL>_energy_storage_control_switch"
+  # Optional: if your inverter uses a switch to enable timed/grid charging,
+  # set it here (example: switch.solis_<SERIAL>_grid_time_of_use_charging_period_1).
+  # Leave blank to use mode_force_charge via storage_mode_entity.
+  force_charge_switch_entity: "switch.solis_grid_time_of_use_charging_period_1"
 
   # Exact option strings as they appear in the select entity.
   # Check in HA → Developer Tools → States → your select entity → attributes → options.
   mode_self_use: "Self-Use Mode"
+  # Used only when force_charge_switch_entity is blank.
   mode_force_charge: "Timed Charge"
 
   # Maximum charge current used when forcing a grid charge (Amperes).
@@ -70,6 +75,13 @@ solarman:
   # Leave blank ("") to derive the forecast from the current power reading.
   forecast_entity: ""
 
+  # Optional panel metadata for expected PV output estimates.
+  # expected_pv_power_w = panel_count * panel_wattage_w * expected_peak_probability
+  # Example: 12 * 400 * 0.75 = 3600 W
+  panel_count: 0
+  panel_wattage_w: 0.0
+  expected_peak_probability: 0.75
+
 # ---------------------------------------------------------------
 # Charging policy – the rules that drive decisions
 # ---------------------------------------------------------------
@@ -81,6 +93,14 @@ policy:
   #   0.00  → charge only when Octopus is paying you (negative rate)
   #  -0.05  → charge only when Octopus pays ≥ 5p/kWh
   cheap_rate_threshold_gbp: 0.20
+
+  # Very-cheap override (£/kWh). If current rate is BELOW this value and your
+  # charger can import more power than expected solar, the agent force-charges
+  # regardless of solar-surplus/defer checks.
+  cheap_force_charge_threshold_gbp: 0.03
+
+  # Maximum battery charge power available from grid import (W).
+  max_charge_power_w: 6000.0
 
   # Only force a grid-charge when the battery SoC is below this percentage.
   # Avoids cycling a battery that is already reasonably full.

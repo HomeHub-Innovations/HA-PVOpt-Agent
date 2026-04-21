@@ -20,6 +20,8 @@ from agent.models import (
 def _policy(**kwargs) -> ChargingPolicy:
     defaults = dict(
         cheap_rate_threshold_gbp=0.20,
+        cheap_force_charge_threshold_gbp=0.03,
+        max_charge_power_w=6000.0,
         min_soc_to_charge_pct=20.0,
         max_soc_for_charge_pct=95.0,
         min_solar_reserve_wh=500.0,
@@ -41,11 +43,17 @@ def _obs(
     soc: float = 50.0,
     rate: float = 0.15,
     solar_wh: float = 0.0,
+    expected_w: float = 0.0,
+    current_w: float = 0.0,
     upcoming: list[TariffSlot] | None = None,
 ) -> Observation:
     return Observation(
         battery=BatteryState(soc_percent=soc),
-        solar=SolarForecast(forecast_wh_next_30min=solar_wh),
+        solar=SolarForecast(
+            forecast_wh_next_30min=solar_wh,
+            expected_pv_power_w=expected_w,
+            current_pv_power_w=current_w,
+        ),
         current_tariff=_slot(rate),
         upcoming_tariffs=upcoming or [],
     )
@@ -136,3 +144,43 @@ class TestDecisionEngine:
         assert decision.battery_soc_pct == pytest.approx(45.0)
         assert decision.current_rate_gbp == pytest.approx(0.10)
         assert decision.solar_forecast_wh == pytest.approx(100.0)
+
+    def test_very_cheap_override_forces_charge(self):
+        engine = DecisionEngine(_policy(cheap_force_charge_threshold_gbp=0.03, max_charge_power_w=6000.0))
+        obs = _obs(
+            soc=60.0,
+            rate=0.02,
+            solar_wh=900.0,
+            expected_w=3600.0,
+            current_w=2801.0,
+            upcoming=[_slot(0.01, offset_min=30)],
+        )
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+        assert "very-cheap" in decision.reason.lower() or "below" in decision.reason.lower()
+
+    def test_very_cheap_override_works_even_if_general_cheap_threshold_is_lower(self):
+        engine = DecisionEngine(
+            _policy(
+                cheap_rate_threshold_gbp=0.01,
+                cheap_force_charge_threshold_gbp=0.03,
+                max_charge_power_w=6000.0,
+            )
+        )
+        obs = _obs(soc=60.0, rate=0.02, solar_wh=900.0, expected_w=3600.0, current_w=2801.0)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+
+    def test_very_cheap_override_skips_when_charger_weaker_than_expected_solar(self):
+        engine = DecisionEngine(
+            _policy(
+                cheap_force_charge_threshold_gbp=0.03,
+                max_charge_power_w=3000.0,
+                min_solar_reserve_wh=500.0,
+                min_soc_to_charge_pct=20.0,
+            )
+        )
+        obs = _obs(soc=60.0, rate=0.02, solar_wh=900.0, expected_w=3600.0, current_w=2801.0)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.SELF_CONSUMPTION
+

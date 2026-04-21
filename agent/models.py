@@ -37,6 +37,7 @@ class SolarForecast:
     forecast_wh_next_30min: float = 0.0
     forecast_wh_today_remaining: float = 0.0
     current_pv_power_w: float = 0.0
+    expected_pv_power_w: float = 0.0
 
 
 @dataclass

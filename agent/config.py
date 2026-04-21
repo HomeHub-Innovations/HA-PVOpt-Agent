@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Optional
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -55,6 +54,14 @@ class SolisConfig(BaseModel):
     storage_mode_entity: str = Field(
         "select.solis_energy_storage_control_switch",
         description="Entity ID for the energy-storage control select.",
+    )
+    force_charge_switch_entity: str = Field(
+        "",
+        description=(
+            "Optional switch entity used to enable timed/grid charge windows "
+            "(e.g. switch.<prefix>_grid_time_of_use_charging_period_1). "
+            "When set, FORCE_CHARGE uses this switch instead of mode_force_charge."
+        ),
     )
     # Option strings as labelled in the select entity
     mode_self_use: str = Field(
@@ -110,6 +117,30 @@ class SolarmanConfig(BaseModel):
             "Leave blank to derive an estimate from current_power_entity."
         ),
     )
+    panel_count: int = Field(
+        0,
+        ge=0,
+        description=(
+            "Optional PV panel count used for a panel-based expected-power estimate. "
+            "Set to 0 to disable this estimate."
+        ),
+    )
+    panel_wattage_w: float = Field(
+        0.0,
+        ge=0.0,
+        description=(
+            "Optional panel nameplate wattage (W) used with panel_count for expected power."
+        ),
+    )
+    expected_peak_probability: float = Field(
+        0.75,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Expected fraction of nameplate output likely to be achieved (0..1). "
+            "Example: 0.75 for 75%%."
+        ),
+    )
 
 
 class ChargingPolicy(BaseModel):
@@ -120,6 +151,20 @@ class ChargingPolicy(BaseModel):
         description=(
             "Charge the battery whenever the unit rate is AT OR BELOW this value (£/kWh). "
             "Negative values mean Octopus is paying you to consume."
+        ),
+    )
+    cheap_force_charge_threshold_gbp: float = Field(
+        0.03,
+        description=(
+            "When the rate is below this value (£/kWh), allow an override that forces "
+            "charging if charger power exceeds expected solar power."
+        ),
+    )
+    max_charge_power_w: float = Field(
+        6000.0,
+        ge=0.0,
+        description=(
+            "Maximum grid charge power capability (W), used by very-cheap-rate overrides."
         ),
     )
     min_soc_to_charge_pct: float = Field(
@@ -196,13 +241,13 @@ class AgentConfig(BaseModel):
 #: Home Assistant connection (nested under ``home_assistant:``)
 #:   PVOPT_HA_URL    – base URL, e.g. "http://homeassistant.local:8123"
 #:   PVOPT_HA_TOKEN  – long-lived access token
-_ENV_OVERRIDES: tuple[tuple[str, ...], ...] = (
-    # (env var name,  raw-dict path as sequence of keys,  type)
-    ("PVOPT_HA_URL",                  ("home_assistant", "url"),               "str"),
-    ("PVOPT_HA_TOKEN",                ("home_assistant", "token"),             "str"),
-    ("PVOPT_DRY_RUN",                 ("dry_run",),                            "bool"),
-    ("PVOPT_LOG_LEVEL",               ("log_level",),                          "str"),
-    ("PVOPT_POLL_INTERVAL_MINUTES",   ("poll_interval_minutes",),              "int"),
+_ENV_OVERRIDES: tuple[tuple[str, str, str], ...] = (
+    # (env var name, dotted raw-dict path, type)
+    ("PVOPT_HA_URL", "home_assistant.url", "str"),
+    ("PVOPT_HA_TOKEN", "home_assistant.token", "str"),
+    ("PVOPT_DRY_RUN", "dry_run", "bool"),
+    ("PVOPT_LOG_LEVEL", "log_level", "str"),
+    ("PVOPT_POLL_INTERVAL_MINUTES", "poll_interval_minutes", "int"),
 )
 
 
@@ -229,10 +274,11 @@ def _apply_env_overrides(raw: dict) -> dict:
             coerced = value
 
         # Walk / create nested dict keys
+        keys = key_path.split(".")
         node = raw
-        for key in key_path[:-1]:
+        for key in keys[:-1]:
             node = node.setdefault(key, {})
-        node[key_path[-1]] = coerced
+        node[keys[-1]] = coerced
         logger.debug("Config override from env: %s → %r", env_name, coerced)
 
     return raw

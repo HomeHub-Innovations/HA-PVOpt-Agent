@@ -65,10 +65,33 @@ class SolisTool:
     async def set_force_charge(self) -> None:
         """Switch the inverter into forced-grid-charge mode."""
         if self._dry_run:
+            if self._cfg.force_charge_switch_entity:
+                logger.info(
+                    "[DRY RUN] Would set charge current → %.0f A and switch on %s",
+                    self._cfg.max_charge_current_a,
+                    self._cfg.force_charge_switch_entity,
+                )
+            else:
+                logger.info(
+                    "[DRY RUN] Would set %s → '%s' and charge current → %.0f A",
+                    self._cfg.storage_mode_entity,
+                    self._cfg.mode_force_charge,
+                    self._cfg.max_charge_current_a,
+                )
+            return
+
+        if self._cfg.force_charge_switch_entity:
+            switch_state = await self._ha.get_state_value(self._cfg.force_charge_switch_entity)
+            await self._ha.set_number_value(
+                self._cfg.charge_current_entity, self._cfg.max_charge_current_a
+            )
+            if switch_state != "on":
+                await self._ha.turn_on_switch(self._cfg.force_charge_switch_entity)
+            else:
+                logger.info("Force-charge switch already on – skipping switch write.")
             logger.info(
-                "[DRY RUN] Would set %s → '%s' and charge current → %.0f A",
-                self._cfg.storage_mode_entity,
-                self._cfg.mode_force_charge,
+                "Inverter set to FORCE CHARGE (switch='%s', current=%.0f A)",
+                self._cfg.force_charge_switch_entity,
                 self._cfg.max_charge_current_a,
             )
             return
@@ -96,12 +119,27 @@ class SolisTool:
     async def set_self_consumption(self) -> None:
         """Return the inverter to self-consumption / self-use mode."""
         if self._dry_run:
-            logger.info(
-                "[DRY RUN] Would set %s → '%s'",
-                self._cfg.storage_mode_entity,
-                self._cfg.mode_self_use,
-            )
+            if self._cfg.force_charge_switch_entity:
+                logger.info(
+                    "[DRY RUN] Would switch off %s and set %s → '%s'",
+                    self._cfg.force_charge_switch_entity,
+                    self._cfg.storage_mode_entity,
+                    self._cfg.mode_self_use,
+                )
+            else:
+                logger.info(
+                    "[DRY RUN] Would set %s → '%s'",
+                    self._cfg.storage_mode_entity,
+                    self._cfg.mode_self_use,
+                )
             return
+
+        if self._cfg.force_charge_switch_entity:
+            switch_state = await self._ha.get_state_value(self._cfg.force_charge_switch_entity)
+            if switch_state == "on":
+                await self._ha.turn_off_switch(self._cfg.force_charge_switch_entity)
+            else:
+                logger.info("Force-charge switch already off – skipping switch write.")
 
         current_mode = await self._ha.get_state_value(self._cfg.storage_mode_entity)
         if current_mode == self._cfg.mode_self_use:

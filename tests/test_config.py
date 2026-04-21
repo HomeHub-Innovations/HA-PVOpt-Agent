@@ -27,6 +27,7 @@ FULL_YAML = textwrap.dedent("""\
       pv_power_entity: "sensor.solis_SN123_pv_total_power"
       charge_current_entity: "number.solis_SN123_battery_charge_current_limit"
       storage_mode_entity: "select.solis_SN123_energy_storage_control_switch"
+      force_charge_switch_entity: "switch.solis_SN123_grid_time_of_use_charging_period_1"
       mode_self_use: "Self-Use Mode"
       mode_force_charge: "Timed Charge"
       max_charge_current_a: 40.0
@@ -39,9 +40,14 @@ FULL_YAML = textwrap.dedent("""\
       current_power_entity: "sensor.solarman_pv_power"
       today_energy_entity: "sensor.solarman_today_energy"
       forecast_entity: ""
+      panel_count: 12
+      panel_wattage_w: 400.0
+      expected_peak_probability: 0.75
 
     policy:
       cheap_rate_threshold_gbp: 0.18
+      cheap_force_charge_threshold_gbp: 0.03
+      max_charge_power_w: 6000.0
       min_soc_to_charge_pct: 25.0
       max_soc_for_charge_pct: 90.0
       min_solar_reserve_wh: 600.0
@@ -69,15 +75,27 @@ class TestConfigLoading:
         assert cfg.home_assistant.token == "test_token_abc123"
         # Defaults
         assert cfg.policy.cheap_rate_threshold_gbp == 0.20
+        assert cfg.policy.cheap_force_charge_threshold_gbp == pytest.approx(0.03)
+        assert cfg.policy.max_charge_power_w == pytest.approx(6000.0)
         assert cfg.poll_interval_minutes == 30
         assert cfg.dry_run is False
+        assert cfg.solis.force_charge_switch_entity == ""
 
     def test_full_yaml_parses_correctly(self, tmp_path: Path):
         p = _write_config(tmp_path, FULL_YAML)
         cfg = load_config(p)
         assert cfg.policy.cheap_rate_threshold_gbp == pytest.approx(0.18)
+        assert cfg.policy.cheap_force_charge_threshold_gbp == pytest.approx(0.03)
+        assert cfg.policy.max_charge_power_w == pytest.approx(6000.0)
         assert cfg.policy.battery_capacity_kwh == pytest.approx(10.0)
         assert cfg.solis.max_charge_current_a == pytest.approx(40.0)
+        assert cfg.solarman.panel_count == 12
+        assert cfg.solarman.panel_wattage_w == pytest.approx(400.0)
+        assert cfg.solarman.expected_peak_probability == pytest.approx(0.75)
+        assert (
+            cfg.solis.force_charge_switch_entity
+            == "switch.solis_SN123_grid_time_of_use_charging_period_1"
+        )
         assert cfg.dry_run is True
         assert cfg.log_level == "DEBUG"
 

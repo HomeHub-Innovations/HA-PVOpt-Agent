@@ -27,17 +27,19 @@ solis:
   pv_power_entity: "sensor.solis_pv_total_energy_generation"
 
   # --- Control entities (writable) ---
-  charge_current_entity: "number.solis_grid_time_of_use_charge_battery_current_slot_1"
+  charge_current_entity: "number.solis_max_charge_current"
   storage_mode_entity: "select.solis_work_mode"
+  force_charge_switch_entity: "switch.solis_rc_force_battery_charge"
 
   # Exact option strings as they appear in the select entity.
   # Check in HA → Developer Tools → States → your select entity → attributes → options.
-  mode_self_use: "Self-Use Mode"
-  mode_force_charge: "Timed Charge"
+  mode_self_use: "Self-Use"
+  # Used only when force_charge_switch_entity is blank.
+  mode_force_charge: "Self-Use + TOU"
 
   # Maximum charge current used when forcing a grid charge (Amperes).
   # Check your battery/inverter spec – 50 A is a common default for 5 kWh systems.
-  max_charge_current_a: 50.0
+  max_charge_current_a: 100
 
 # ---------------------------------------------------------------
 # Octopus Energy integration  (github.com/BottlecapDave/HomeAssistant-OctopusEnergy)
@@ -70,6 +72,12 @@ solarman:
   # Leave blank ("") to derive the forecast from the current power reading.
   forecast_entity: "sensor.solcast_pv_forecast_forecast_next_hour"
 
+  # Panel metadata used for expected PV output estimates.
+  # 12 * 400 * 0.75 = 3600 W expected peak.
+  panel_count: 12
+  panel_wattage_w: 400.0
+  expected_peak_probability: 0.6
+
 # ---------------------------------------------------------------
 # Charging policy – the rules that drive decisions
 # ---------------------------------------------------------------
@@ -80,7 +88,14 @@ policy:
   #   0.10  → charge whenever price ≤ 10p/kWh
   #   0.00  → charge only when Octopus is paying you (negative rate)
   #  -0.05  → charge only when Octopus pays ≥ 5p/kWh
-  cheap_rate_threshold_gbp: 0.20
+  cheap_rate_threshold_gbp: 0.5
+
+  # Very-cheap override threshold (£/kWh). If current rate is below this value
+  # and charger power exceeds expected solar power, force charge regardless.
+  cheap_force_charge_threshold_gbp: 0.03
+
+  # Maximum grid charge power capability in Watts.
+  max_charge_power_w: 6000.0
 
   # Only force a grid-charge when the battery SoC is below this percentage.
   # Avoids cycling a battery that is already reasonably full.
@@ -98,7 +113,7 @@ policy:
   look_ahead_slots: 3
 
   # Usable battery capacity in kWh – used for charge-time estimates in logs.
-  battery_capacity_kwh: 5.0
+  battery_capacity_kwh: 16076.0
 
 # ---------------------------------------------------------------
 # Agent behaviour
@@ -106,7 +121,7 @@ policy:
 
 # How often (minutes) the agent runs its observe-reason-act cycle.
 # Octopus Agile slots are 30 minutes wide, so 30 is the recommended value.
-poll_interval_minutes: 30
+poll_interval_minutes: 10
 
 # Python logging level: DEBUG | INFO | WARNING | ERROR
 log_level: "INFO"

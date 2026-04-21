@@ -162,7 +162,8 @@ class PVOptAgent:
 
 
 def _build_scheduler(agent: PVOptAgent, interval_minutes: int) -> AsyncIOScheduler:
-    scheduler = AsyncIOScheduler()
+    # Use explicit UTC to avoid tzlocal auto-detection issues on mismatched hosts.
+    scheduler = AsyncIOScheduler(timezone=timezone.utc)
     scheduler.add_job(
         agent.run_cycle,
         trigger="interval",

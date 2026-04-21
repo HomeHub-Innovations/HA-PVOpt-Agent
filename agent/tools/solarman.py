@@ -39,6 +39,7 @@ class SolarmanTool:
         current_w = await self._ha.get_numeric_state(
             self._cfg.current_power_entity, default=0.0
         )
+        expected_w = self._get_expected_power_w(current_w)
 
         forecast_wh = await self._get_forecast_wh(current_w)
 
@@ -54,10 +55,12 @@ class SolarmanTool:
             forecast_wh_next_30min=forecast_wh,
             forecast_wh_today_remaining=today_total_wh,
             current_pv_power_w=current_w,
+            expected_pv_power_w=expected_w,
         )
         logger.info(
-            "Solarman – current: %.0f W, 30-min forecast: %.0f Wh",
+            "Solarman – current: %.0f W, expected: %.0f W, 30-min forecast: %.0f Wh",
             current_w,
+            expected_w,
             forecast_wh,
         )
         return forecast
@@ -97,3 +100,23 @@ class SolarmanTool:
             forecast_wh,
         )
         return forecast_wh
+
+    def _get_expected_power_w(self, current_w: float) -> float:
+        """Return expected PV power from panel metadata or fall back to current power."""
+        if self._cfg.panel_count > 0 and self._cfg.panel_wattage_w > 0:
+            panel_estimate_w = (
+                self._cfg.panel_count
+                * self._cfg.panel_wattage_w
+                * self._cfg.expected_peak_probability
+            )
+            logger.debug(
+                "Expected PV from panel metadata: %d x %.0f W x %.2f = %.0f W",
+                self._cfg.panel_count,
+                self._cfg.panel_wattage_w,
+                self._cfg.expected_peak_probability,
+                panel_estimate_w,
+            )
+            return max(current_w, panel_estimate_w)
+
+        return current_w
+
