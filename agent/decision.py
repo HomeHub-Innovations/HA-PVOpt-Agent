@@ -9,10 +9,15 @@ Decision hierarchy
 1. **Battery already full** → self-consumption (nothing to do).
 2. **Negative / zero rate (grid pays you)** → force charge unconditionally.
 3. **Very cheap rate + charger stronger than expected solar** → force charge.
-4. **Rate ≤ cheap threshold** AND battery not full → force charge.
-5. **Solar surplus covers 30-min need** even on an expensive slot → self-consumption.
-6. **Cheaper slot imminent** within look-ahead window → defer (self-consumption).
-7. **Default** → self-consumption.
+4. **Rate ≤ cheap threshold** AND battery not full:
+   a. Cheaper slot imminent → defer (self-consumption).
+   b. Solar surplus covers 30-min need AND SoC adequate AND load will not drain
+      battery within the reserve window → self-consumption.
+   c. Otherwise → force charge.
+5. **Load-aware charge**: net household load will exhaust battery within
+   ``min_battery_hours_reserve`` hours AND rate ≤ ``load_aware_charge_threshold_gbp``
+   → force charge even on a moderately expensive slot.
+6. **Default** → self-consumption.
 """
 
 from __future__ import annotations
@@ -42,6 +47,10 @@ class DecisionEngine:
         soc = battery.soc_percent
         current_rate = current.rate_gbp_per_kwh if current else None
         expected_solar_power_w = max(solar.expected_pv_power_w, solar.current_pv_power_w)
+
+        # Pre-compute net load (household consumption minus live solar generation).
+        # Used by the load-aware rules further below.
+        net_load_w = max(obs.household_load_w - solar.current_pv_power_w, 0.0)
 
         # ----------------------------------------------------------------
         # 1. Battery already at or above max charge level
@@ -129,7 +138,27 @@ class DecisionEngine:
             # has adequate charge, prefer self-consumption to avoid unnecessary grid import.
             # The SoC guard ensures we still force-charge when the battery is critically low
             # even if solar looks promising for the current instant.
+            # Exception: if the household load is high enough that the battery will be
+            # exhausted within the reserve window despite solar generation, force charge.
             if solar.forecast_wh_next_30min >= p.min_solar_reserve_wh and soc >= p.min_soc_to_charge_pct:
+                if net_load_w > 0 and battery.capacity_kwh > 0:
+                    energy_remaining_wh = (soc / 100.0) * battery.capacity_kwh * 1000.0
+                    time_to_empty_h = energy_remaining_wh / net_load_w
+                    if time_to_empty_h < p.min_battery_hours_reserve:
+                        return Decision(
+                            action=ChargeAction.FORCE_CHARGE,
+                            reason=(
+                                f"Rate is cheap (£{current_rate:.4f}/kWh) and solar forecast "
+                                f"({solar.forecast_wh_next_30min:.0f} Wh) looks adequate, but "
+                                f"net load {net_load_w:.0f} W will drain the battery "
+                                f"(SoC {soc:.1f}%, {energy_remaining_wh:.0f} Wh) in "
+                                f"{time_to_empty_h:.1f} h (< {p.min_battery_hours_reserve:.1f} h reserve). "
+                                "Forcing charge."
+                            ),
+                            current_rate_gbp=current_rate,
+                            battery_soc_pct=soc,
+                            solar_forecast_wh=solar.forecast_wh_next_30min,
+                        )
                 return Decision(
                     action=ChargeAction.SELF_CONSUMPTION,
                     reason=(
@@ -156,7 +185,36 @@ class DecisionEngine:
             )
 
         # ----------------------------------------------------------------
-        # 6. Rate is expensive – self-consumption
+        # 6. Load-aware charge: battery at risk from high household load
+        # ----------------------------------------------------------------
+        # Even when the rate is above the standard cheap threshold, force a
+        # grid charge if the net household load (after solar) will drain the
+        # battery within the configured reserve window and the rate is still
+        # below the (typically higher) load-aware ceiling.
+        if net_load_w > 0 and battery.capacity_kwh > 0:
+            energy_remaining_wh = (soc / 100.0) * battery.capacity_kwh * 1000.0
+            time_to_empty_h = energy_remaining_wh / net_load_w
+            if (
+                time_to_empty_h < p.min_battery_hours_reserve
+                and current_rate <= p.load_aware_charge_threshold_gbp
+            ):
+                return Decision(
+                    action=ChargeAction.FORCE_CHARGE,
+                    reason=(
+                        f"Load-aware charge: net load {net_load_w:.0f} W "
+                        f"(household {obs.household_load_w:.0f} W − solar {solar.current_pv_power_w:.0f} W) "
+                        f"will exhaust battery (SoC {soc:.1f}%, {energy_remaining_wh:.0f} Wh remaining) "
+                        f"in {time_to_empty_h:.1f} h (< {p.min_battery_hours_reserve:.1f} h reserve). "
+                        f"Rate £{current_rate:.4f}/kWh ≤ load-aware threshold "
+                        f"£{p.load_aware_charge_threshold_gbp:.4f}/kWh. Forcing charge."
+                    ),
+                    current_rate_gbp=current_rate,
+                    battery_soc_pct=soc,
+                    solar_forecast_wh=solar.forecast_wh_next_30min,
+                )
+
+        # ----------------------------------------------------------------
+        # 7. Rate is expensive – self-consumption
         # ----------------------------------------------------------------
         return Decision(
             action=ChargeAction.SELF_CONSUMPTION,

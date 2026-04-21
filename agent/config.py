@@ -77,6 +77,10 @@ class SolisConfig(BaseModel):
         50.0,
         description="Maximum charge current (A) applied during forced grid charge.",
     )
+    household_load_entity: str = Field(
+        "sensor.solis_household_load_power",
+        description="Entity ID for the current household load power in W.",
+    )
 
 
 class OctopusConfig(BaseModel):
@@ -192,6 +196,24 @@ class ChargingPolicy(BaseModel):
     battery_capacity_kwh: float = Field(
         5.0,
         description="Usable battery capacity in kWh – used for charge-time estimation.",
+    )
+    min_battery_hours_reserve: float = Field(
+        2.0,
+        ge=0.0,
+        description=(
+            "If the battery (after accounting for current solar) will be exhausted within "
+            "this many hours given the current household load, trigger a load-aware charge "
+            "even when the rate would otherwise be considered expensive."
+        ),
+    )
+    load_aware_charge_threshold_gbp: float = Field(
+        0.35,
+        description=(
+            "Maximum rate (£/kWh) at which the agent will charge when the battery is at "
+            "risk of depletion due to high household load relative to solar generation. "
+            "Should be set above cheap_rate_threshold_gbp to catch moderately expensive "
+            "slots where charging is still worthwhile to avoid running out."
+        ),
     )
 
     @field_validator("cheap_rate_threshold_gbp")
