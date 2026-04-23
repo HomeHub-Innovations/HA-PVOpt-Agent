@@ -6,8 +6,10 @@ Given an :class:`~agent.models.Observation` snapshot and the user's
 
 Decision hierarchy
 ------------------
-1. **Battery already full** → self-consumption (nothing to do).
-2. **Negative / zero rate (grid pays you)** → force charge unconditionally.
+1. **Negative / zero rate (grid pays you)** → force charge unconditionally,
+   regardless of battery SoC.  When the supplier pays for consumption we
+   always draw from the grid to preserve stored battery energy.
+2. **Battery already full** → self-consumption (nothing to do).
 3. **Very cheap rate + charger stronger than expected solar** → force charge.
 4. **Rate ≤ cheap threshold** AND battery not full:
    a. Cheaper slot imminent → defer (self-consumption).
@@ -53,22 +55,7 @@ class DecisionEngine:
         net_load_w = max(obs.household_load_w - solar.current_pv_power_w, 0.0)
 
         # ----------------------------------------------------------------
-        # 1. Battery already at or above max charge level
-        # ----------------------------------------------------------------
-        if soc >= p.max_soc_for_charge_pct:
-            return Decision(
-                action=ChargeAction.SELF_CONSUMPTION,
-                reason=(
-                    f"Battery SoC {soc:.1f}% is at or above the max charge level "
-                    f"({p.max_soc_for_charge_pct:.0f}%). No charge needed."
-                ),
-                current_rate_gbp=current_rate,
-                battery_soc_pct=soc,
-                solar_forecast_wh=solar.forecast_wh_next_30min,
-            )
-
-        # ----------------------------------------------------------------
-        # 2. No tariff data available – fall back to self-consumption
+        # 1. No tariff data available – fall back to self-consumption
         # ----------------------------------------------------------------
         if current_rate is None:
             return Decision(
@@ -79,14 +66,33 @@ class DecisionEngine:
             )
 
         # ----------------------------------------------------------------
-        # 3. Negative or zero rate – grid is paying, always charge
+        # 2. Negative or zero rate – grid is paying us to consume.
+        #    Force grid draw regardless of battery SoC so we preserve
+        #    stored energy and maximise the benefit of being paid to take
+        #    power off the grid.
         # ----------------------------------------------------------------
         if current_rate <= 0.0:
+            rate_description = "grid is paying" if current_rate < 0.0 else "free electricity"
             return Decision(
                 action=ChargeAction.FORCE_CHARGE,
                 reason=(
-                    f"Current rate is £{current_rate:.4f}/kWh (grid is paying). "
-                    "Forcing battery charge."
+                    f"Current rate is £{current_rate:.4f}/kWh ({rate_description}). "
+                    "Forcing grid draw regardless of battery SoC to preserve stored energy."
+                ),
+                current_rate_gbp=current_rate,
+                battery_soc_pct=soc,
+                solar_forecast_wh=solar.forecast_wh_next_30min,
+            )
+
+        # ----------------------------------------------------------------
+        # 3. Battery already at or above max charge level
+        # ----------------------------------------------------------------
+        if soc >= p.max_soc_for_charge_pct:
+            return Decision(
+                action=ChargeAction.SELF_CONSUMPTION,
+                reason=(
+                    f"Battery SoC {soc:.1f}% is at or above the max charge level "
+                    f"({p.max_soc_for_charge_pct:.0f}%). No charge needed."
                 ),
                 current_rate_gbp=current_rate,
                 battery_soc_pct=soc,

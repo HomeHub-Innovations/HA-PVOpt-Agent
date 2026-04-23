@@ -24,8 +24,8 @@ cycle:
 
 | Condition | Action |
 |---|---|
+| Rate ≤ 0 (Octopus pays you) | **Force charge** (grid draw regardless of SoC) |
 | Battery already ≥ `max_soc_for_charge_pct` | Self-consumption |
-| Rate ≤ 0 (Octopus pays you) | **Force charge** |
 | Rate ≤ `cheap_rate_threshold_gbp` AND a cheaper slot is imminent | Defer (self-consumption) |
 | Rate ≤ `cheap_rate_threshold_gbp` AND solar forecast covers needs | Self-consumption |
 | Rate ≤ `cheap_rate_threshold_gbp` | **Force charge** |
