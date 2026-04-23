@@ -83,6 +83,23 @@ class TestDecisionEngine:
         obs = _obs(soc=50.0, rate=0.0)
         decision = engine.decide(obs)
         assert decision.action == ChargeAction.FORCE_CHARGE
+        assert "free electricity" in decision.reason
+
+    def test_negative_rate_overrides_full_battery(self):
+        """Negative price must force grid draw even when battery SoC is at or above max."""
+        engine = DecisionEngine(_policy())
+        obs = _obs(soc=96.0, rate=-0.05)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+        assert "grid is paying" in decision.reason
+
+    def test_zero_rate_overrides_full_battery(self):
+        """Zero price (free electricity) must force grid draw even when battery SoC is at or above max."""
+        engine = DecisionEngine(_policy())
+        obs = _obs(soc=96.0, rate=0.0)
+        decision = engine.decide(obs)
+        assert decision.action == ChargeAction.FORCE_CHARGE
+        assert "free electricity" in decision.reason
 
     def test_cheap_rate_below_threshold_charges(self):
         engine = DecisionEngine(_policy(cheap_rate_threshold_gbp=0.20))
